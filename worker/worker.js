@@ -15,6 +15,7 @@ const GIFTS = {
   "B08D9JNTZ3": "https://www.amazon.in/dp/B08D9JNTZ3",
   "B0DJ8N3WX1": "https://www.amazon.in/dp/B0DJ8N3WX1",
   "B0FKGRGNLM": "https://www.amazon.in/dp/B0FKGRGNLM",
+  "B0FC2V14QN": "https://www.amazon.in/dp/B0FC2V14QN",
 };
 const FALLBACK = {
   tictactoe: "https://kidsbestie.com/cdn/shop/files/1_91c15440-7219-4181-953c-bc17debb5266.png?v=1758895280",
@@ -61,7 +62,8 @@ export default {
           fetch(`${URL_}/rest/v1/gifts_bought?select=gift_id,buyer_name`, { headers: H }).then((r) => r.json()),
           fetch(`${URL_}/rest/v1/wishes?select=id,name,message,emoji,created_at&order=created_at.desc&limit=200`, { headers: H }).then((r) => r.json()),
         ]);
-        return json(200, { bought: Array.isArray(b) ? b : [], wishes: Array.isArray(w) ? w : [] });
+        if (!Array.isArray(b) || !Array.isArray(w)) return json(500, { error: "Could not read: " + ((b && b.message) || (w && w.message) || "unknown") });
+      return json(200, { bought: b, wishes: w });
       }
       if (m === "GET" && path === "info") {
         const ids = Object.keys(GIFTS), r = await Promise.all(ids.map(meta));
@@ -78,14 +80,23 @@ export default {
         if (!GIFTS[d.giftId]) return json(400, { error: "Unknown gift" });
         const r = await fetch(`${URL_}/rest/v1/gifts_bought`, { method: "POST", headers: { ...H, Prefer: "return=minimal" }, body: JSON.stringify({ gift_id: d.giftId, buyer_name: clean(d.name, 60) || null }) });
         if (r.status === 409) return json(409, { error: "Already bought" });
-        return r.ok ? json(200, { ok: true }) : json(500, { error: "Could not save" });
+        if (!r.ok) { const t = await r.json().catch(() => ({})); return json(500, { error: "Could not save: " + (t.message || r.status) }); } return json(200, { ok: true });
       }
       if (m === "POST" && path === "wish") {
         const d = await req.json().catch(() => ({}));
         const name = clean(d.name, 60), message = clean(d.message, 500);
         if (!name || !message) return json(400, { error: "Name and message required" });
         const r = await fetch(`${URL_}/rest/v1/wishes`, { method: "POST", headers: { ...H, Prefer: "return=minimal" }, body: JSON.stringify({ name, message, emoji: clean(d.emoji, 4) || "🎈" }) });
-        return r.ok ? json(200, { ok: true }) : json(500, { error: "Could not save" });
+        if (!r.ok) { const t = await r.json().catch(() => ({})); return json(500, { error: "Could not save: " + (t.message || r.status) }); } return json(200, { ok: true });
+      }
+      if (m === "GET" && path === "health") {
+        const out = {};
+        for (const t of ["gifts_bought", "wishes"]) {
+          const r = await fetch(`${URL_}/rest/v1/${t}?select=*&limit=1`, { headers: H });
+          if (r.ok) out[t] = "ok";
+          else { const j = await r.json().catch(() => ({})); out[t] = r.status + ": " + (j.message || "error"); }
+        }
+        return json(200, out);
       }
       return json(404, { error: "Not found" });
     } catch (e) {
